@@ -31,6 +31,55 @@ CREATE INDEX IF NOT EXISTS idx_genes_symbol ON genes(symbol COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_genes_entrez ON genes(ncbi_gene_id);
 CREATE INDEX IF NOT EXISTS idx_genes_hgnc ON genes(hgnc_id);
 
+-- Curated literature datasets are kept separately from the one-row-per-gene
+-- identity table so that source-specific claims, scope, and evidence survive
+-- when a gene appears in more than one dataset.
+CREATE TABLE IF NOT EXISTS curated_sources (
+    source_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    citation TEXT NOT NULL,
+    doi TEXT,
+    article_url TEXT NOT NULL,
+    supplementary_url TEXT,
+    license TEXT,
+    license_url TEXT,
+    source_file TEXT,
+    imported_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS curated_gene_records (
+    record_id INTEGER PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES curated_sources(source_id) ON DELETE CASCADE,
+    gene_id INTEGER NOT NULL REFERENCES genes(gene_id) ON DELETE CASCADE,
+    source_record_key TEXT NOT NULL,
+    source_row_number INTEGER,
+    source_gene_symbol TEXT NOT NULL,
+    ncbi_gene_id TEXT,
+    uniprot_id TEXT,
+    uniprot_symbol TEXT,
+    alternate_ids TEXT,
+    protein_name TEXT,
+    function_text TEXT,
+    mechanism_text TEXT,
+    pmids_text TEXT,
+    notes_text TEXT,
+    expression_in_resistant TEXT,
+    expression_promoting_resistance TEXT,
+    expression_after_treatment TEXT,
+    druggable TEXT,
+    supporting_data_source TEXT,
+    source_score REAL,
+    raw_values_json TEXT NOT NULL DEFAULT '{}',
+    imported_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(source_id, source_record_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_curated_records_gene ON curated_gene_records(gene_id);
+CREATE INDEX IF NOT EXISTS idx_curated_records_symbol ON curated_gene_records(source_gene_symbol COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_curated_records_ncbi ON curated_gene_records(ncbi_gene_id);
+
 CREATE TABLE IF NOT EXISTS annotation_snapshots (
     snapshot_id INTEGER PRIMARY KEY,
     gene_id INTEGER NOT NULL REFERENCES genes(gene_id) ON DELETE CASCADE,

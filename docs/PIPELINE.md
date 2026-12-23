@@ -6,6 +6,8 @@
 flowchart LR
   W[Excel workbook] --> I[Import and preserve source values]
   I --> DB[(SQLite)]
+  C[Huang et al. Table S1] --> CI[Import source-linked platinum records]
+  CI --> DB
   DB --> H[HGNC symbol resolution]
   H --> N[NCBI Gene cross-check]
   H --> M[MyGene cross-check]
@@ -14,13 +16,19 @@ flowchart LR
   P --> R[Human review in Excel]
   R --> DB
   DB --> X[Excel reports]
-  DB --> S[Static JSON snapshot]
+  DB --> S[Static JSON snapshot with evidence records]
   S --> G[GitHub Pages]
 ```
 
 ## Import
 
 The importer locates the row headed `Gene Symbol`, then maps columns by their labels. It preserves all source values in `source_values_json`. It uses HGNC ID as its preferred stable key, then NCBI Gene ID, then a normalized symbol. Re-importing updates source notes and labels on existing keys. It does not delete a gene row that disappears from a later workbook; removals require an explicit curation decision.
+
+## Curated platinum-resistance import
+
+Run `python gene_database.py import-curated-xlsx` with the official Huang et al. 2021 Supplementary Table S1 workbook. The importer locates the header row by `HUGO Gene symbol`, preserves all source columns in `raw_values_json`, and attaches each row to a gene by exact NCBI Gene ID first, then by one unambiguous symbol match. Unmatched genes are inserted as imported identities using the source NCBI ID where available. Existing gene-level workbook fields are not overwritten. Reimporting upserts on the dataset and source row key.
+
+The source record retains the mechanism/pathway, PMID list, source notes, expression directions, evidence type, druggability flag, and score. Static export places these records under each gene in `site/genes.json`; the page searches and displays them and includes them in CSV downloads. A source association denotes inclusion in the authors' curated platinum-resistance dataset, not a universal or independently verified resistance effect.
 
 ## Annotation refresh
 
@@ -54,9 +62,10 @@ Automated search can miss papers, retrieve false positives, and fail to disambig
 ## Updating the website
 
 1. Run `sync-annotations` and `collect-pubmed` on a machine with Python, dependencies, and network access.
-2. Review new evidence candidates in Excel and import review decisions.
-3. Run `python gene_database.py export-static`.
-4. Commit `site/genes.json` and `site/metadata.json` to the GitHub repository.
-5. GitHub Actions publishes the `site/` directory when the configured source branch is updated.
+2. Import or refresh curated platinum records with `python gene_database.py import-curated-xlsx`.
+3. Review new evidence candidates in Excel and import review decisions.
+4. Run `python gene_database.py export-static`.
+5. Commit the source workbook and updated `data/cancer_resistance.sqlite`, `site/genes.json`, and `site/metadata.json` to the GitHub repository.
+6. GitHub Actions publishes the `site/` directory when the configured source branch is updated.
 
 The database file remains a local source of truth unless a managed database service is added. The GitHub Pages site does not expose API keys and is read only.

@@ -1,6 +1,6 @@
 # Data dictionary
 
-The production source of truth is `data/cancer_resistance.sqlite`. The static site uses a flattened export of the `genes` table. Excel exports are for review and sharing, not a separate authoritative database.
+The production source of truth is `data/cancer_resistance.sqlite`. The static site exports the `genes` table plus nested source-linked records from `curated_gene_records`. Excel exports are for review and sharing, not a separate authoritative database.
 
 ## `genes`
 
@@ -30,6 +30,30 @@ One row per imported human gene identity.
 | `validation_status` | `IMPORTED`, `OK`, `UPDATED`, `REVIEW`, or `NOT_FOUND` |
 | `validation_notes` | Notes about symbol resolution, source mismatches, or API failures |
 | `imported_at`, `updated_at` | UTC timestamps for local database changes |
+
+## `curated_sources`
+
+One row per imported literature dataset. It records a stable source key, dataset title, citation, DOI, article and supplement links, license, source workbook filename, and import timestamps.
+
+## `curated_gene_records`
+
+One row per gene record in a curated dataset. Huang et al. Table S1 contributes 937 rows, linked to 937 distinct genes. These rows remain separate from `genes` so source-specific claims do not overwrite other source annotations.
+
+| Column | Meaning |
+|---|---|
+| `source_id` | Foreign key to the dataset citation and license in `curated_sources` |
+| `gene_id` | Related normalized gene identity in `genes` |
+| `source_record_key`, `source_row_number` | Stable source table row key and worksheet row number |
+| `source_gene_symbol`, `ncbi_gene_id`, `uniprot_id`, `uniprot_symbol`, `alternate_ids` | Source-provided gene identifiers |
+| `protein_name`, `function_text` | Source-provided protein name and function |
+| `mechanism_text` | Source-provided putative platinum-resistance mechanism or pathway |
+| `pmids_text`, `notes_text` | Source PMID list and curation notes |
+| `expression_in_resistant` | Reported expression direction in platinum-resistant cells/tissues |
+| `expression_promoting_resistance` | Direction reported to promote platinum resistance |
+| `expression_after_treatment` | Direction after platinum treatment |
+| `druggable`, `supporting_data_source`, `source_score` | Source annotations for druggability, evidence type, and score |
+| `raw_values_json` | Full source row values keyed by supplementary table headers |
+| `imported_at`, `updated_at` | UTC timestamps |
 
 ## `annotation_snapshots`
 
@@ -73,4 +97,4 @@ Run history for annotation and PubMed collection: task, start/end time, status, 
 
 ## Static site fields
 
-`site/genes.json` exports the `genes` fields used by the page: gene ID and serial, symbols/names, HGNC/NCBI/Ensembl IDs, cytoband and coordinates, length and GC, cancer/mechanism text, and validation status/notes. `site/metadata.json` stores record count, generation time, source, and assembly note.
+`site/genes.json` exports gene IDs and annotations plus a `curated_records` array for each gene. Curated record objects include the source citation/license URLs, platinum-specific mechanism, PMIDs, notes, expression directions, evidence type, and score. `site/metadata.json` stores gene and curated record counts, dataset citations and license, generation time, source, and assembly note.

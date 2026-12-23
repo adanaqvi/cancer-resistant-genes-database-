@@ -4,7 +4,7 @@ A local SQLite database and read only web catalogue for a curated list of cancer
 
 ## Current site
 
-The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, and resistance mechanism notes; filter by annotation status; expand gene annotations; and download the visible rows as CSV. Its JSON snapshot contains 393 genes from the source workbook.
+The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, resistance mechanism notes, and curated evidence; filter by annotation status; expand gene annotations and source-specific platinum evidence; and download visible rows as CSV. The snapshot currently contains 1,087 unique genes, including 937 records from the platinum-resistance supplement. These counts overlap because 243 supplement genes were already in the original 393-gene workbook.
 
 The site is a read only snapshot. It does not write review decisions or query external APIs in a visitor's browser. Refresh the local database, export the static files, and publish a new deployment to update the site.
 
@@ -14,8 +14,9 @@ The site is a read only snapshot. It does not write review decisions or query ex
 |---|---|
 | `gene_database.py` | CLI for workbook import, API annotation refresh, PubMed collection, and exports |
 | `schema.sql` | SQLite schema and indexes |
-| `data/cancer_resistance.sqlite` | Current local database seeded with the workbook's 393 rows |
-| `data/source/` | Source workbook copy used for reproducible imports |
+| `data/cancer_resistance.sqlite` | Current local database with both the original workbook and source-linked platinum records |
+| `data/source/cancer_resistance_genes_merged_393.xlsx` | Original 393-gene workbook |
+| `data/source/platinum_resistance_genes_huang_2021.xlsx` | CC BY 4.0 supplementary Table S1 used for the expansion |
 | `site/index.html`, `site/app.js` | Static catalogue interface |
 | `site/genes.json`, `site/metadata.json` | Static data snapshot served by the site |
 | `reports/` | Generated Excel review exports |
@@ -33,6 +34,8 @@ The site is a read only snapshot. It does not write review decisions or query ex
 | [MyGene.info v3](https://docs.mygene.info/en/latest/) | Annotation by Entrez Gene ID | Additional cross-check and convenient combined annotation |
 
 HGNC, NCBI Gene, Ensembl, and MyGene provide gene identity/annotation context. They do not establish that a gene causes resistance in a cancer or to a treatment. The workbook's resistance notes are imported as supplied. PubMed results are saved as candidate papers and require human reading and review before evidence is marked included.
+
+The curated platinum-resistance dataset is Huang et al. 2021, [Oncogene](https://doi.org/10.1038/s41388-021-02055-2), Supplementary Table S1. It contributes 937 human gene/protein records with source-specific mechanisms, expression directions, evidence types, notes, scores, and PMIDs. Its claims concern platinum treatment and the cancer/model described by the cited evidence; they do not imply a universal effect for each gene. The supplement is distributed with the article's [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
 ## Start locally
 
@@ -54,6 +57,17 @@ python gene_database.py import-xlsx \
 ```
 
 The importer uses HGNC/NCBI IDs as stable keys when present and refreshes the source fields on a later import. Source column values are retained as JSON in each gene row.
+
+Import the curated platinum-resistance supplement as a separate source-linked record set:
+
+```bash
+python gene_database.py import-curated-xlsx \
+  --input data/source/platinum_resistance_genes_huang_2021.xlsx \
+  --sheet "Supplemental Table S1"
+python gene_database.py export-static
+```
+
+The importer links records to existing genes by NCBI Gene ID first, then by an unambiguous matching symbol; unmatched IDs create new gene rows. It preserves each source record's mechanisms, expression directions, evidence type, score, notes, alternate identifiers, and PMID list. Source claims stay in `curated_gene_records` and do not overwrite the original workbook's cancer or mechanism text. The import can be rerun safely to refresh the same source records.
 
 ## Smoke run and full collection
 
@@ -116,7 +130,8 @@ The `site/` folder can also be deployed as a static Vercel project. Vercel Funct
 
 ## Scientific provenance and limitations
 
-- The input workbook is a merged, curated dataset; the pipeline does not independently review the original cancer/resistance claims.
+- The original input workbook is a merged, curated dataset; the pipeline does not independently review those cancer/resistance claims.
+- Huang et al.'s platinum dataset is preserved as source-level records. Its paper describes manual curation of more than 900 genes/proteins and more than 800 publications. PMID links and the article citation remain attached to those records; the importer does not reinterpret or validate the claims.
 - Ensembl coordinates are stored with their assembly name in `annotation_snapshots`; coordinate comparisons are meaningful only when assemblies match.
 - Gene length is `end - start + 1` for the Ensembl gene span and includes introns. It is not transcript or coding sequence length.
 - GC is calculated from the Ensembl gene genomic span and ignores ambiguous bases in the denominator.
@@ -126,7 +141,7 @@ The `site/` folder can also be deployed as a static Vercel project. Vercel Funct
 
 ## Citation and licensing
 
-Follow the terms and citation guidance of each source service when redistributing its data. The project does not currently assign a license to the merged workbook or the combined database. Before redistributing the source workbook or derived annotations, confirm the rights and licenses for the component source files and data providers. Cite primary articles by PMID/DOI when documenting a resistance claim.
+Huang et al.'s article and supplementary Table S1 are included with attribution under CC BY 4.0. Cite the article as Huang D, Savage SR, Calinawan AP, et al. *A highly annotated database of genes associated with platinum resistance in cancer*. Oncogene. 2021;40:6395–6405. doi: [10.1038/s41388-021-02055-2](https://doi.org/10.1038/s41388-021-02055-2). Other API-derived annotations and the original merged workbook retain their provider/source terms; the project does not assign a blanket license to the combined database. Cite the supporting PMID/DOI when documenting a resistance claim.
 
 ## More detail
 

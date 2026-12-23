@@ -42,6 +42,13 @@
     .detail-grid { display:grid; grid-template-columns:repeat(3,minmax(180px,1fr)); gap:12px 24px; }
     .detail-grid dt { color:var(--muted); font-size:12px; font-weight:700; text-transform:uppercase; }
     .detail-grid dd { margin:2px 0 0; overflow-wrap:anywhere; }
+    .source-records { margin-top:20px; }
+    .source-records h3 { margin:0 0 10px; font-size:16px; }
+    .source-card { margin:10px 0; padding:14px; border:1px solid var(--line); border-radius:9px; background:#fff; }
+    .source-card h4 { margin:0 0 8px; font-size:15px; }
+    .source-card p { margin:7px 0; overflow-wrap:anywhere; }
+    .source-links { display:flex; gap:12px; flex-wrap:wrap; font-size:13px; }
+    a { color:#125d77; }
     .empty,.loading,.error { padding:32px; text-align:center; color:var(--muted); }
     .error { color:#8b2929; }
     footer { max-width:1320px; margin:0 auto; padding:0 24px 26px; color:var(--muted); font-size:12px; }
@@ -57,10 +64,11 @@
   <header>
     <p class="eyebrow">Research catalogue</p>
     <h1>Cancer Resistance Gene Database</h1>
-    <p>Browse gene identifiers, genomic annotations, cancer associations, and resistance mechanisms from the curated source workbook.</p>
+    <p>Browse gene identifiers, genomic annotations, cancer associations, and source-specific resistance evidence across curated datasets.</p>
   </header>
   <main>
     <div class="notice"><strong>Snapshot view.</strong> GitHub Pages serves a read-only export of the local database. Run the update pipeline and redeploy to publish refreshed annotations.</div>
+    <div class="notice"><strong>Curated platinum-resistance data.</strong> The catalogue includes 937 gene records from Huang et al. (2021), with mechanism, expression, evidence-type, and PMID annotations. These claims concern platinum treatment and depend on the cancer/model described in each source; they should not be read as universal resistance claims. <a href="https://doi.org/10.1038/s41388-021-02055-2" target="_blank" rel="noopener">Read the paper</a> · <a href="https://media.springernature.com/original/springer-static/esm/art%3A10.1038%2Fs41388-021-02055-2/MediaObjects/41388_2021_2055_MOESM1_ESM.xlsx" target="_blank" rel="noopener">Download supplementary Table S1</a> · Data license: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</div>
     <section class="toolbar" aria-label="Search and filter genes">
       <div class="search-wrap"><label class="small" for="search">Search genes, IDs, cancers, or mechanisms</label><input id="search" type="search" placeholder="For example: TP53, 7157, platinum, glioblastoma" autocomplete="off"></div>
       <div class="filter-wrap"><label class="small" for="status">Validation status</label><select id="status"><option value="">All statuses</option><option value="IMPORTED">Imported</option><option value="OK">OK</option><option value="UPDATED">Updated</option><option value="REVIEW">Review</option><option value="NOT_FOUND">Not found</option></select></div>
@@ -75,6 +83,6 @@
     </div>
   </main>
   <footer>Gene annotation and literature evidence should be checked against their cited primary sources before research or clinical use.</footer>
-  <script src="./app.js?v=20261223-2" defer></script>
+  <script src="./app.js?v=20261223-3" defer></script>
 </body>
 </html>

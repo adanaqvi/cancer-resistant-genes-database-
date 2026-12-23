@@ -1,6 +1,20 @@
 {
-  "record_count": 393,
-  "generated_at_utc": "2026-12-23T11:48:39Z",
+  "record_count": 1087,
+  "curated_record_count": 937,
+  "curated_gene_count": 937,
+  "curated_sources": [
+    {
+      "source_id": "huang-2021-platinum-resistance",
+      "title": "A highly annotated database of genes associated with platinum resistance in cancer",
+      "citation": "Huang D, Savage SR, Calinawan AP, et al. A highly annotated database of genes associated with platinum resistance in cancer. Oncogene. 2021;40:6395–6405.",
+      "doi": "10.1038/s41388-021-02055-2",
+      "article_url": "https://doi.org/10.1038/s41388-021-02055-2",
+      "supplementary_url": "https://media.springernature.com/original/springer-static/esm/art%3A10.1038%2Fs41388-021-02055-2/MediaObjects/41388_2021_2055_MOESM1_ESM.xlsx",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/"
+    }
+  ],
+  "generated_at_utc": "2026-12-23T13:23:16+00:00",
   "source": "local SQLite database",
   "assembly": "GRCh38 when supplied by Ensembl"
 }

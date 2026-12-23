@@ -15,7 +15,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
-import requests
+try:
+    import requests
+except ImportError:  # Local import/export commands do not require API access.
+    requests = None
+
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
@@ -23,6 +27,7 @@ from openpyxl.styles import Font, PatternFill
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "data" / "cancer_resistance.sqlite"
 DEFAULT_INPUT = ROOT / "data" / "source" / "cancer_resistance_genes_merged_393.xlsx"
+DEFAULT_CURATED_INPUT = ROOT / "data" / "source" / "platinum_resistance_genes_huang_2021.xlsx"
 DEFAULT_EXPORT = ROOT / "reports" / "cancer_resistance_database.xlsx"
 HGNC_URL = "https://rest.genenames.org"
 ENSEMBL_URL = "https://rest.ensembl.org"
@@ -190,8 +195,201 @@ def import_xlsx(args):
     print("Imported %d genes (%d new, %d refreshed source rows)" % (len(rows), inserted, updated))
 
 
+def curated_workbook_rows(path: Path, sheet_name: str):
+    """Read the gene-level rows from Huang et al.'s supplementary Table S1."""
+    if not path.exists():
+        raise FileNotFoundError("Workbook not found: %s" % path)
+    book = load_workbook(path, read_only=True, data_only=True)
+    if sheet_name not in book.sheetnames:
+        raise ValueError("Sheet %r not found; available sheets: %s" % (sheet_name, book.sheetnames))
+    sheet = book[sheet_name]
+    header_row_number = None
+    header = None
+    for row_number, row in enumerate(sheet.iter_rows(values_only=True), start=1):
+        values = [clean_text(value) for value in row]
+        if "HUGO Gene symbol" in values and "NCBI link" in values:
+            header_row_number = row_number
+            header = values
+            break
+        if row_number >= 20:
+            break
+    if header is None:
+        book.close()
+        raise ValueError("Could not find the Table S1 header with 'HUGO Gene symbol' and 'NCBI link'")
+
+    def index_for(prefix, required=False):
+        for index, name in enumerate(header):
+            if name and name.strip().lower().startswith(prefix.lower()):
+                return index
+        if required:
+            raise ValueError("Required Table S1 column starting with %r was not found" % prefix)
+        return None
+
+    indices = {
+        "source_record_key": index_for("Index"),
+        "ncbi_gene_id": index_for("NCBI link"),
+        "uniprot_id": index_for("Uniprot link"),
+        "source_gene_symbol": index_for("HUGO Gene symbol", True),
+        "uniprot_symbol": index_for("Uniprot Gene symbol"),
+        "alternate_ids": index_for("Alternate IDs"),
+        "protein_name": index_for("Protein name"),
+        "function_text": index_for("Function"),
+        "mechanism_text": index_for("Putative mechanism associated with Pt-resistance"),
+        "pmids_text": index_for("PMID"),
+        "notes_text": index_for("Notes"),
+        "expression_in_resistant": index_for("Up / down in Pt-resistant cells"),
+        "expression_promoting_resistance": index_for("Up / down to promote Pt-resistance"),
+        "expression_after_treatment": index_for("Up / down after Pt-treatment"),
+        "druggable": index_for("Druggable"),
+        "supporting_data_source": index_for("Source of the supporting data"),
+        "source_score": index_for("Scores"),
+    }
+    records = []
+    for row_number, row in enumerate(sheet.iter_rows(min_row=header_row_number + 1, values_only=True), start=header_row_number + 1):
+        symbol_index = indices["source_gene_symbol"]
+        symbol = clean_text(row[symbol_index] if symbol_index < len(row) else None)
+        if not symbol:
+            continue
+        record = {field: clean_text(row[index] if index is not None and index < len(row) else None)
+                  for field, index in indices.items() if field != "source_score" and field != "source_record_key"}
+        record["source_row_number"] = row_number
+        supplied_key = clean_text(row[indices["source_record_key"]] if indices["source_record_key"] is not None and indices["source_record_key"] < len(row) else None)
+        record["source_record_key"] = supplied_key or (record["ncbi_gene_id"] or symbol.upper())
+        record["source_score"] = numeric(row[indices["source_score"]] if indices["source_score"] is not None and indices["source_score"] < len(row) else None)
+        record["raw_values_json"] = json.dumps(
+            {str(header[i]): clean_text(row[i]) for i in range(min(len(header), len(row))) if header[i]},
+            ensure_ascii=False,
+        )
+        records.append(record)
+    book.close()
+    return records
+
+
+def import_curated_xlsx(args):
+    source_id = "huang-2021-platinum-resistance"
+    source_title = "A highly annotated database of genes associated with platinum resistance in cancer"
+    source_citation = (
+        "Huang D, Savage SR, Calinawan AP, et al. A highly annotated database of genes associated "
+        "with platinum resistance in cancer. Oncogene. 2021;40:6395–6405."
+    )
+    source_url = "https://doi.org/10.1038/s41388-021-02055-2"
+    supplementary_url = (
+        "https://media.springernature.com/original/springer-static/esm/"
+        "art%3A10.1038%2Fs41388-021-02055-2/MediaObjects/41388_2021_2055_MOESM1_ESM.xlsx"
+    )
+    source_file = args.input.name
+    records = curated_workbook_rows(args.input, args.sheet)
+    conn = database(args.db)
+    stamp = now_utc()
+    conn.execute(
+        """INSERT INTO curated_sources (source_id,title,citation,doi,article_url,supplementary_url,
+           license,license_url,source_file,imported_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(source_id) DO UPDATE SET title=excluded.title,citation=excluded.citation,
+           doi=excluded.doi,article_url=excluded.article_url,supplementary_url=excluded.supplementary_url,
+           license=excluded.license,license_url=excluded.license_url,source_file=excluded.source_file,
+           updated_at=excluded.updated_at""",
+        (source_id, source_title, source_citation, "10.1038/s41388-021-02055-2", source_url,
+         supplementary_url, "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/",
+         source_file, stamp, stamp),
+    )
+    inserted_genes = linked_genes = refreshed_records = 0
+    for record in records:
+        symbol = record["source_gene_symbol"]
+        ncbi_gene_id = record.get("ncbi_gene_id")
+        gene = None
+        if ncbi_gene_id:
+            gene = conn.execute(
+                "SELECT gene_id,ncbi_gene_id FROM genes WHERE CAST(ncbi_gene_id AS TEXT)=? LIMIT 1",
+                (ncbi_gene_id,),
+            ).fetchone()
+        if gene is None:
+            symbol_matches = conn.execute(
+                """SELECT gene_id,ncbi_gene_id FROM genes
+                   WHERE upper(trim(symbol))=upper(trim(?)) OR upper(trim(coalesce(approved_symbol,'')))=upper(trim(?))""",
+                (symbol, symbol),
+            ).fetchall()
+            if len(symbol_matches) > 1:
+                raise ValueError("Ambiguous gene symbol %r matches multiple database genes" % symbol)
+            if symbol_matches:
+                candidate = symbol_matches[0]
+                existing_id = clean_text(candidate["ncbi_gene_id"])
+                if not existing_id or not ncbi_gene_id or existing_id == ncbi_gene_id:
+                    gene = candidate
+
+        if gene:
+            gene_id = gene["gene_id"]
+            if ncbi_gene_id and not clean_text(gene["ncbi_gene_id"]):
+                conn.execute(
+                    "UPDATE genes SET ncbi_gene_id=?, updated_at=? WHERE gene_id=?",
+                    (ncbi_gene_id, stamp, gene_id),
+                )
+            linked_genes += 1
+        else:
+            source_key = "NCBI:" + ncbi_gene_id if ncbi_gene_id else "SYMBOL:" + symbol.upper()
+            conflict = conn.execute("SELECT gene_id FROM genes WHERE source_key=?", (source_key,)).fetchone()
+            if conflict:
+                gene_id = conflict["gene_id"]
+            else:
+                values = (
+                    source_key, symbol, ncbi_gene_id, source_file,
+                    record.get("source_record_key"), record["raw_values_json"], stamp, stamp,
+                )
+                cur = conn.execute(
+                    """INSERT INTO genes (source_key,symbol,ncbi_gene_id,source_file,original_serial_no,
+                       source_values_json,validation_status,validation_notes,imported_at,updated_at)
+                       VALUES (?,?,?,?,?,?, 'IMPORTED', '', ?, ?)""",
+                    values,
+                )
+                gene_id = cur.lastrowid
+                inserted_genes += 1
+
+        cur = conn.execute(
+            """INSERT INTO curated_gene_records (source_id,gene_id,source_record_key,source_row_number,
+               source_gene_symbol,ncbi_gene_id,uniprot_id,uniprot_symbol,alternate_ids,protein_name,
+               function_text,mechanism_text,pmids_text,notes_text,expression_in_resistant,
+               expression_promoting_resistance,expression_after_treatment,druggable,
+               supporting_data_source,source_score,raw_values_json,imported_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(source_id,source_record_key) DO UPDATE SET gene_id=excluded.gene_id,
+               source_row_number=excluded.source_row_number,source_gene_symbol=excluded.source_gene_symbol,
+               ncbi_gene_id=excluded.ncbi_gene_id,uniprot_id=excluded.uniprot_id,
+               uniprot_symbol=excluded.uniprot_symbol,alternate_ids=excluded.alternate_ids,
+               protein_name=excluded.protein_name,function_text=excluded.function_text,
+               mechanism_text=excluded.mechanism_text,pmids_text=excluded.pmids_text,
+               notes_text=excluded.notes_text,expression_in_resistant=excluded.expression_in_resistant,
+               expression_promoting_resistance=excluded.expression_promoting_resistance,
+               expression_after_treatment=excluded.expression_after_treatment,druggable=excluded.druggable,
+               supporting_data_source=excluded.supporting_data_source,source_score=excluded.source_score,
+               raw_values_json=excluded.raw_values_json,updated_at=excluded.updated_at""",
+            (source_id, gene_id, record["source_record_key"], record["source_row_number"],
+             record["source_gene_symbol"], record.get("ncbi_gene_id"), record.get("uniprot_id"),
+             record.get("uniprot_symbol"), record.get("alternate_ids"), record.get("protein_name"),
+             record.get("function_text"), record.get("mechanism_text"), record.get("pmids_text"),
+             record.get("notes_text"), record.get("expression_in_resistant"),
+             record.get("expression_promoting_resistance"), record.get("expression_after_treatment"),
+             record.get("druggable"), record.get("supporting_data_source"), record.get("source_score"),
+             record["raw_values_json"], stamp, stamp),
+        )
+        refreshed_records += int(cur.rowcount > 0)
+    source_keys = list(dict.fromkeys(record["source_record_key"] for record in records))
+    if source_keys:
+        placeholders = ",".join("?" for _ in source_keys)
+        conn.execute(
+            "DELETE FROM curated_gene_records WHERE source_id=? AND source_record_key NOT IN (%s)" % placeholders,
+            [source_id, *source_keys],
+        )
+    else:
+        conn.execute("DELETE FROM curated_gene_records WHERE source_id=?", (source_id,))
+    conn.commit()
+    conn.close()
+    print("Imported %d curated records (%d new genes, %d linked to existing genes) from %s" %
+          (refreshed_records, inserted_genes, linked_genes, args.input))
+
+
 class ApiClient:
     def __init__(self, conn, email="", api_key="", refresh=False):
+        if requests is None:
+            raise RuntimeError("API commands need the requests package; install requirements.txt")
         self.conn = conn
         self.email = email
         self.api_key = api_key
@@ -636,6 +834,8 @@ def export_xlsx(args):
         "Genes": "SELECT gene_id,serial_no,symbol,approved_symbol,gene_full_name,hgnc_id,ncbi_gene_id,ensembl_gene_id,cytoband,chromosome,genomic_start,genomic_end,gene_length_bp,gc_content_pct,cancer_type,resistance_mechanism,validation_status,validation_notes FROM genes ORDER BY serial_no, gene_id",
         "Papers": "SELECT pmid,title,doi,journal,publication_year,publication_date,pubmed_url,abstract FROM papers ORDER BY publication_year DESC, pmid",
         "Evidence": "SELECT e.evidence_id,g.symbol,p.pmid,p.title,e.search_query,e.evidence_status,e.reviewer_notes,e.first_seen_at,e.last_seen_at FROM evidence e JOIN genes g USING(gene_id) JOIN papers p USING(pmid) ORDER BY g.serial_no,p.publication_year DESC",
+        "Curated Sources": "SELECT source_id,title,citation,doi,article_url,supplementary_url,license,license_url,source_file,imported_at,updated_at FROM curated_sources ORDER BY title",
+        "Curated Records": "SELECT r.record_id,g.symbol,r.source_gene_symbol,r.ncbi_gene_id,r.uniprot_id,r.alternate_ids,r.protein_name,r.function_text,r.mechanism_text,r.pmids_text,r.notes_text,r.expression_in_resistant,r.expression_promoting_resistance,r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,s.citation,s.article_url FROM curated_gene_records r JOIN genes g USING(gene_id) JOIN curated_sources s USING(source_id) ORDER BY g.symbol COLLATE NOCASE",
         "Update Runs": "SELECT run_id,task,started_at,finished_at,status,attempted,updated,errors,details FROM update_runs ORDER BY run_id DESC",
     }
     header_fill = PatternFill("solid", fgColor="1F3864")
@@ -655,7 +855,7 @@ def export_xlsx(args):
             letter = column[0].column_letter
             longest = max((len(str(cell.value)) if cell.value is not None else 0 for cell in list(column)[:200]), default=10)
             sheet.column_dimensions[letter].width = min(max(longest + 2, 12), 60)
-        if title == "Evidence":
+        if title in {"Evidence", "Curated Records", "Curated Sources"}:
             for cell in sheet[1]:
                 cell.alignment = cell.alignment.copy(wrap_text=True)
     book.save(args.output)
@@ -673,13 +873,33 @@ def export_static(args):
     ).fetchall()
     payload = []
     for row in rows:
-        payload.append({key: row[key] for key in row.keys()})
+        gene = {key: row[key] for key in row.keys()}
+        gene["curated_records"] = []
+        payload.append(gene)
+    source_rows = conn.execute(
+        """SELECT r.gene_id,r.source_record_key,r.source_row_number,r.source_gene_symbol,r.ncbi_gene_id,
+           r.uniprot_id,r.uniprot_symbol,r.alternate_ids,r.protein_name,r.function_text,r.mechanism_text,
+           r.pmids_text,r.notes_text,r.expression_in_resistant,r.expression_promoting_resistance,
+           r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,s.source_id
+           FROM curated_gene_records r JOIN curated_sources s USING(source_id)
+           ORDER BY r.gene_id,s.title,r.source_record_key"""
+    ).fetchall()
+    by_gene_id = {gene["gene_id"]: gene for gene in payload}
+    for row in source_rows:
+        by_gene_id[row["gene_id"]]["curated_records"].append({key: row[key] for key in row.keys() if key != "gene_id"})
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    args.output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     metadata_path = args.output.with_name("metadata.json")
+    source_metadata = conn.execute(
+        "SELECT source_id,title,citation,doi,article_url,supplementary_url,license,license_url FROM curated_sources ORDER BY title"
+    ).fetchall()
+    curated_record_count = len(source_rows)
     metadata_path.write_text(
-        json.dumps({"record_count": len(payload), "generated_at_utc": now_utc(),
-                    "source": "local SQLite database", "assembly": "GRCh38 when supplied by Ensembl"},
+        json.dumps({"record_count": len(payload), "curated_record_count": curated_record_count,
+                    "curated_gene_count": len({row["gene_id"] for row in source_rows}),
+                    "curated_sources": [{key: row[key] for key in row.keys()} for row in source_metadata],
+                    "generated_at_utc": now_utc(), "source": "local SQLite database",
+                    "assembly": "GRCh38 when supplied by Ensembl"},
                    ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
@@ -703,6 +923,14 @@ def main():
     import_parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
     import_parser.add_argument("--sheet", default="Final Genes")
     import_parser.set_defaults(func=import_xlsx)
+
+    curated_parser = commands.add_parser(
+        "import-curated-xlsx", help="import a cited curated resistance dataset while preserving source-specific evidence"
+    )
+    add_db_argument(curated_parser)
+    curated_parser.add_argument("--input", type=Path, default=DEFAULT_CURATED_INPUT)
+    curated_parser.add_argument("--sheet", default="Supplemental Table S1")
+    curated_parser.set_defaults(func=import_curated_xlsx)
 
     for name, function, help_text in (
         ("sync-annotations", sync_annotations, "refresh HGNC, NCBI, Ensembl, and MyGene annotations"),

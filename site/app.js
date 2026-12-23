@@ -1,8 +1,24 @@
-const state = { genes: [], expanded: new Set() };
+    const state = { genes: [], expanded: new Set(), sources: [] };
     const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
     const val = value => value === null || value === undefined || value === "" ? "—" : esc(value);
     const coord = g => g.chromosome && g.genomic_start && g.genomic_end ? `chr${g.chromosome}:${Number(g.genomic_start).toLocaleString()}–${Number(g.genomic_end).toLocaleString()}` : "—";
     const formatLocation = g => `${coord(g)}${g.cytoband ? ` · ${esc(g.cytoband)}` : ""}`;
+    const sourceRecords = g => Array.isArray(g.curated_records) ? g.curated_records : [];
+    function mechanismText(g) {
+      const values = [g.resistance_mechanism, ...sourceRecords(g).map(record => record.mechanism_text)]
+        .map(value => String(value || "").trim()).filter(Boolean);
+      return [...new Set(values)].join(" · ") || "—";
+    }
+    function sourceSearchText(g) {
+      return sourceRecords(g).flatMap(record => [record.source_id,...state.sources.map(source => source.title),record.source_gene_symbol,record.alternate_ids,
+        record.protein_name,record.function_text,record.mechanism_text,record.pmids_text,record.notes_text,
+        record.expression_in_resistant,record.expression_promoting_resistance,record.expression_after_treatment,
+        record.druggable,record.supporting_data_source]).join(" ");
+    }
+    function pmidLinks(text) {
+      const ids = String(text || "").match(/\b\d{5,9}\b/g) || [];
+      return ids.length ? [...new Set(ids)].map(id => `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(id)}/" target="_blank" rel="noopener">PMID ${esc(id)}</a>`).join(" · ") : val(text);
+    }
     function detail(g) {
       const pairs = [
         ["Full name",g.gene_full_name], ["HGNC ID",g.hgnc_id], ["NCBI Gene ID",g.ncbi_gene_id],
@@ -10,7 +26,9 @@ const state = { genes: [], expanded: new Set() };
         ["GC content",g.gc_content_pct === null ? null : `${g.gc_content_pct}%`],
         ["Approved symbol",g.approved_symbol], ["Validation notes",g.validation_notes]
       ];
-      return `<dl class="detail-grid">${pairs.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${val(v)}</dd></div>`).join("")}</dl>`;
+      const records = sourceRecords(g);
+      const curated = records.length ? `<section class="source-records"><h3>Curated source evidence (${records.length})</h3>${records.map(record => { const source = state.sources.find(item => item.source_id === record.source_id) || {}; return `<article class="source-card"><h4>${esc(source.title || "Curated source")}</h4><p class="small">${esc(source.citation || "")}</p><div class="detail-grid"><div><dt>Platinum-resistance mechanism</dt><dd>${val(record.mechanism_text)}</dd></div><div><dt>Evidence PMIDs</dt><dd>${pmidLinks(record.pmids_text)}</dd></div><div><dt>Supporting data</dt><dd>${val(record.supporting_data_source)}${record.source_score !== null && record.source_score !== undefined ? ` · score ${esc(record.source_score)}` : ""}</dd></div><div><dt>Expression in resistant samples</dt><dd>${val(record.expression_in_resistant)}</dd></div><div><dt>Expression that promotes resistance</dt><dd>${val(record.expression_promoting_resistance)}</dd></div><div><dt>Expression after platinum treatment</dt><dd>${val(record.expression_after_treatment)}</dd></div><div><dt>Function</dt><dd>${val(record.function_text)}</dd></div><div><dt>Protein</dt><dd>${val(record.protein_name)}</dd></div><div><dt>Alternate IDs</dt><dd>${val(record.alternate_ids)}</dd></div></div><p><strong>Source notes:</strong> ${val(record.notes_text)}</p><p class="source-links"><a href="${esc(source.article_url)}" target="_blank" rel="noopener">Article</a>${source.supplementary_url ? `<a href="${esc(source.supplementary_url)}" target="_blank" rel="noopener">Supplementary table</a>` : ""}<a href="${esc(source.license_url)}" target="_blank" rel="noopener">${esc(source.license || "Source license")}</a></p></article>`; }).join("")}</section>` : "";
+      return `<dl class="detail-grid">${pairs.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${val(v)}</dd></div>`).join("")}</dl>${curated}`;
     }
     function render() {
       const term = document.querySelector("#search").value.trim().toLowerCase();
@@ -18,7 +36,7 @@ const state = { genes: [], expanded: new Set() };
       const filtered = state.genes.filter(g => {
         if (status && g.validation_status !== status) return false;
         if (!term) return true;
-        return [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes].join(" ").toLowerCase().includes(term);
+        return [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes,sourceSearchText(g)].join(" ").toLowerCase().includes(term);
       });
       document.querySelector("#count").innerHTML = `<strong>${filtered.length.toLocaleString()}</strong> of ${state.genes.length.toLocaleString()} genes`;
       if (!filtered.length) {
@@ -30,7 +48,7 @@ const state = { genes: [], expanded: new Set() };
         const symbol = g.approved_symbol || g.symbol;
         const ids = [g.hgnc_id ? `HGNC ${g.hgnc_id}` : null,g.ncbi_gene_id ? `NCBI ${g.ncbi_gene_id}` : null].filter(Boolean).join(" · ") || "—";
         const statusClass = String(g.validation_status || "imported").toLowerCase();
-        return `<tr><td><span class="symbol">${esc(symbol)}</span>${g.approved_symbol && g.approved_symbol !== g.symbol ? `<div class="small">input: ${esc(g.symbol)}</div>` : ""}</td><td>${esc(ids)}${g.ensembl_gene_id ? `<div class="small">${esc(g.ensembl_gene_id)}</div>` : ""}</td><td>${formatLocation(g)}</td><td>${val(g.cancer_type)}</td><td class="mechanism">${val(g.resistance_mechanism)}</td><td><span class="tag ${esc(statusClass)}">${val(g.validation_status)}</span></td><td><button class="expand" type="button" data-toggle="${id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${esc(symbol)}">${open ? "−" : "+"}</button></td></tr>${open ? `<tr class="detail-row"><td colspan="7">${detail(g)}</td></tr>` : ""}`;
+        return `<tr><td><span class="symbol">${esc(symbol)}</span>${g.approved_symbol && g.approved_symbol !== g.symbol ? `<div class="small">input: ${esc(g.symbol)}</div>` : ""}${sourceRecords(g).length ? `<div class="small">${sourceRecords(g).length} curated source record${sourceRecords(g).length === 1 ? "" : "s"}</div>` : ""}</td><td>${esc(ids)}${g.ensembl_gene_id ? `<div class="small">${esc(g.ensembl_gene_id)}</div>` : ""}</td><td>${formatLocation(g)}</td><td>${val(g.cancer_type)}</td><td class="mechanism">${esc(mechanismText(g))}</td><td><span class="tag ${esc(statusClass)}">${val(g.validation_status)}</span></td><td><button class="expand" type="button" data-toggle="${id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${esc(symbol)}">${open ? "−" : "+"}</button></td></tr>${open ? `<tr class="detail-row"><td colspan="7">${detail(g)}</td></tr>` : ""}`;
       }).join("");
     }
     function csvCell(value) { return `"${String(value ?? "").replaceAll('"','""')}"`; }
@@ -46,9 +64,18 @@ const state = { genes: [], expanded: new Set() };
     document.querySelector("#download").addEventListener("click", () => {
       const term = document.querySelector("#search").value.trim().toLowerCase();
       const status = document.querySelector("#status").value;
-      const data = state.genes.filter(g => (!status || g.validation_status === status) && (!term || [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes].join(" ").toLowerCase().includes(term)));
+      const data = state.genes.filter(g => (!status || g.validation_status === status) && (!term || [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes,sourceSearchText(g)].join(" ").toLowerCase().includes(term)));
       const keys = ["symbol","approved_symbol","gene_full_name","hgnc_id","ncbi_gene_id","ensembl_gene_id","cytoband","chromosome","genomic_start","genomic_end","gene_length_bp","gc_content_pct","cancer_type","resistance_mechanism","validation_status","validation_notes"];
-      const csv = [keys.join(","),...data.map(g=>keys.map(k=>csvCell(g[k])).join(","))].join("\r\n");
+      const rows = data.map(g => {
+        const base = keys.map(k => g[k]);
+        const records = sourceRecords(g);
+        base.push(records.map(r => state.sources.find(source => source.source_id === r.source_id)?.title || r.source_id).join(" | "));
+        base.push(records.map(r => r.mechanism_text).filter(Boolean).join(" | "));
+        base.push(records.map(r => r.pmids_text).filter(Boolean).join(" | "));
+        base.push(records.map(r => r.notes_text).filter(Boolean).join(" | "));
+        return base.map(csvCell).join(",");
+      });
+      const csv = [[...keys,"curated_sources","curated_mechanisms","curated_pmids","curated_notes"].join(","),...rows].join("\r\n");
       const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})); link.download = "cancer-resistance-genes.csv"; link.click(); URL.revokeObjectURL(link.href);
     });
     Promise.all([fetch("./genes.json"),fetch("./metadata.json")]).then(async responses => {
@@ -56,8 +83,11 @@ const state = { genes: [], expanded: new Set() };
       return Promise.all(responses.map(response => response.json()));
     }).then(([genes,metadata]) => {
       state.genes = genes;
+      state.sources = Array.isArray(metadata.curated_sources) ? metadata.curated_sources : [];
       const stamp = metadata.generated_at_utc ? new Date(metadata.generated_at_utc).toLocaleString() : "date unavailable";
-      document.querySelector("#updated").textContent = `${Number(metadata.record_count ?? genes.length).toLocaleString()} records · snapshot generated ${stamp}`;
+      const curated = Number(metadata.curated_record_count || 0);
+      const curatedGenes = Number(metadata.curated_gene_count || 0);
+      document.querySelector("#updated").textContent = `${Number(metadata.record_count ?? genes.length).toLocaleString()} genes · ${curated.toLocaleString()} curated records across ${curatedGenes.toLocaleString()} genes · snapshot generated ${stamp}`;
       render();
     }).catch(error => {
       document.querySelector("#count").textContent = "Could not load the database snapshot";
