@@ -15,6 +15,36 @@
         record.expression_in_resistant,record.expression_promoting_resistance,record.expression_after_treatment,
         record.druggable,record.supporting_data_source]).join(" ");
     }
+    function hasInformation(value) {
+      return value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim() !== "—";
+    }
+    function completenessScore(g) {
+      const geneFields = ["gene_full_name","hgnc_id","ncbi_gene_id","ensembl_gene_id","cytoband","chromosome",
+        "genomic_start","genomic_end","gene_length_bp","gc_content_pct","cancer_type","resistance_mechanism"];
+      const sourceFields = ["mechanism_text","pmids_text","notes_text","expression_in_resistant",
+        "expression_promoting_resistance","expression_after_treatment","function_text","protein_name",
+        "alternate_ids","druggable","supporting_data_source","source_score"];
+      return geneFields.filter(key => hasInformation(g[key])).length +
+        sourceFields.filter(key => sourceRecords(g).some(record => hasInformation(record[key]))).length;
+    }
+    function sortGenes(genes) {
+      const mode = document.querySelector("#sort").value;
+      const symbolOf = gene => gene.approved_symbol || gene.symbol || "";
+      return [...genes].sort((a,b) => {
+        if (mode === "symbol") return symbolOf(a).localeCompare(symbolOf(b),undefined,{sensitivity:"base"});
+        if (mode === "complete") {
+          const difference = completenessScore(b) - completenessScore(a);
+          if (difference) return difference;
+          return symbolOf(a).localeCompare(symbolOf(b),undefined,{sensitivity:"base"});
+        }
+        const serialA = hasInformation(a.serial_no) ? Number(a.serial_no) : NaN;
+        const serialB = hasInformation(b.serial_no) ? Number(b.serial_no) : NaN;
+        const hasSerialA = Number.isFinite(serialA), hasSerialB = Number.isFinite(serialB);
+        if (hasSerialA && hasSerialB && serialA !== serialB) return serialA - serialB;
+        if (hasSerialA !== hasSerialB) return hasSerialA ? -1 : 1;
+        return Number(a.gene_id) - Number(b.gene_id);
+      });
+    }
     function pmidLinks(text) {
       const ids = String(text || "").match(/\b\d{5,9}\b/g) || [];
       return ids.length ? [...new Set(ids)].map(id => `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(id)}/" target="_blank" rel="noopener">PMID ${esc(id)}</a>`).join(" · ") : val(text);
@@ -33,11 +63,11 @@
     function render() {
       const term = document.querySelector("#search").value.trim().toLowerCase();
       const status = document.querySelector("#status").value;
-      const filtered = state.genes.filter(g => {
+      const filtered = sortGenes(state.genes.filter(g => {
         if (status && g.validation_status !== status) return false;
         if (!term) return true;
         return [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes,sourceSearchText(g)].join(" ").toLowerCase().includes(term);
-      });
+      }));
       document.querySelector("#count").innerHTML = `<strong>${filtered.length.toLocaleString()}</strong> of ${state.genes.length.toLocaleString()} genes`;
       if (!filtered.length) {
         document.querySelector("#rows").innerHTML = '<tr><td colspan="7" class="empty">No matching genes. Try a symbol, ID, or different search term.</td></tr>';
@@ -54,6 +84,7 @@
     function csvCell(value) { return `"${String(value ?? "").replaceAll('"','""')}"`; }
     document.querySelector("#search").addEventListener("input", render);
     document.querySelector("#status").addEventListener("change", render);
+    document.querySelector("#sort").addEventListener("change", render);
     document.querySelector("#rows").addEventListener("click", event => {
       const button = event.target.closest("button[data-toggle]");
       if (!button) return;
@@ -64,7 +95,7 @@
     document.querySelector("#download").addEventListener("click", () => {
       const term = document.querySelector("#search").value.trim().toLowerCase();
       const status = document.querySelector("#status").value;
-      const data = state.genes.filter(g => (!status || g.validation_status === status) && (!term || [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes,sourceSearchText(g)].join(" ").toLowerCase().includes(term)));
+      const data = sortGenes(state.genes.filter(g => (!status || g.validation_status === status) && (!term || [g.symbol,g.approved_symbol,g.gene_full_name,g.hgnc_id,g.ncbi_gene_id,g.ensembl_gene_id,g.cytoband,g.cancer_type,g.resistance_mechanism,g.validation_notes,sourceSearchText(g)].join(" ").toLowerCase().includes(term))));
       const keys = ["symbol","approved_symbol","gene_full_name","hgnc_id","ncbi_gene_id","ensembl_gene_id","cytoband","chromosome","genomic_start","genomic_end","gene_length_bp","gc_content_pct","cancer_type","resistance_mechanism","validation_status","validation_notes"];
       const rows = data.map(g => {
         const base = keys.map(k => g[k]);

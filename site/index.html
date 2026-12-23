@@ -18,6 +18,7 @@
     .notice strong { color:#173c4a; }
     .toolbar { display:flex; gap:12px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
     .search-wrap { flex:1 1 380px; }
+    .sort-wrap { flex:0 1 220px; }
     input,select,button { font:inherit; }
     input,select { width:100%; border:1px solid #bccbd4; border-radius:8px; padding:10px 12px; background:#fff; color:var(--ink); }
     input:focus,select:focus,button:focus-visible { outline:3px solid #96cbd7; outline-offset:2px; }
@@ -72,6 +73,7 @@
     <section class="toolbar" aria-label="Search and filter genes">
       <div class="search-wrap"><label class="small" for="search">Search genes, IDs, cancers, or mechanisms</label><input id="search" type="search" placeholder="For example: TP53, 7157, platinum, glioblastoma" autocomplete="off"></div>
       <div class="filter-wrap"><label class="small" for="status">Validation status</label><select id="status"><option value="">All statuses</option><option value="IMPORTED">Imported</option><option value="OK">OK</option><option value="UPDATED">Updated</option><option value="REVIEW">Review</option><option value="NOT_FOUND">Not found</option></select></div>
+      <div class="sort-wrap"><label class="small" for="sort">Sort genes</label><select id="sort" title="Ranks records by their populated gene and source evidence fields"><option value="default">Source order</option><option value="symbol">Gene symbol (A to Z)</option><option value="complete">Most complete information first</option></select><span class="small">Ranks genes with the most available information first.</span></div>
       <button id="download" class="secondary" type="button">Download visible rows</button>
     </section>
     <div class="summary"><span id="count" aria-live="polite">Loading gene records…</span><span id="updated" class="small"></span></div>
@@ -83,6 +85,6 @@
     </div>
   </main>
   <footer>Gene annotation and literature evidence should be checked against their cited primary sources before research or clinical use.</footer>
-  <script src="./app.js?v=20261223-3" defer></script>
+  <script src="./app.js?v=20261223-4" defer></script>
 </body>
 </html>

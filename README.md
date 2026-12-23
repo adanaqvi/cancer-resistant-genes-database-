@@ -4,7 +4,7 @@ A local SQLite database and read only web catalogue for a curated list of cancer
 
 ## Current site
 
-The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, resistance mechanism notes, and curated evidence; filter by annotation status; expand gene annotations and source-specific platinum evidence; and download visible rows as CSV. The snapshot currently contains 1,087 unique genes, including 937 records from the platinum-resistance supplement. These counts overlap because 243 supplement genes were already in the original 393-gene workbook.
+The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, resistance mechanism notes, and curated evidence; filter by annotation status; sort by source order, symbol, or information completeness; expand gene annotations and source-specific platinum evidence; and download visible rows as CSV. The snapshot currently contains 1,087 unique genes, including 937 records from the platinum-resistance supplement. These counts overlap because 243 supplement genes were already in the original 393-gene workbook.
 
 The site is a read only snapshot. It does not write review decisions or query external APIs in a visitor's browser. Refresh the local database, export the static files, and publish a new deployment to update the site.
 
