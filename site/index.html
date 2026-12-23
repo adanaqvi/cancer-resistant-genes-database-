@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Searchable catalogue of cancer resistance genes and annotations.">
+  <title>Cancer Resistance Gene Database</title>
+  <style>
+    :root { color-scheme: light; --ink:#172635; --muted:#607181; --line:#dbe3e9; --blue:#165d73; --bg:#f5f8fa; --card:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--bg); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    header { background:#123447; color:#fff; padding:28px max(24px,calc((100vw - 1320px)/2)); }
+    header .eyebrow { margin:0 0 5px; color:#b9d8df; font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+    h1 { margin:0; font-size:clamp(24px,3vw,36px); line-height:1.15; }
+    header p:last-child { max-width:760px; margin:10px 0 0; color:#d6e7eb; }
+    main { max-width:1320px; margin:24px auto 56px; padding:0 24px; }
+    .notice { border:1px solid #c7dce3; background:#eaf4f6; border-radius:10px; padding:12px 15px; color:#244a58; margin-bottom:18px; }
+    .notice strong { color:#173c4a; }
+    .toolbar { display:flex; gap:12px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+    .search-wrap { flex:1 1 380px; }
+    input,select,button { font:inherit; }
+    input,select { width:100%; border:1px solid #bccbd4; border-radius:8px; padding:10px 12px; background:#fff; color:var(--ink); }
+    input:focus,select:focus,button:focus-visible { outline:3px solid #96cbd7; outline-offset:2px; }
+    .filter-wrap { flex:0 1 190px; }
+    button { border:1px solid var(--blue); border-radius:8px; padding:10px 14px; background:var(--blue); color:white; cursor:pointer; font-weight:650; }
+    button.secondary { background:#fff; color:var(--blue); }
+    .summary { display:flex; justify-content:space-between; gap:12px; align-items:center; margin:16px 2px 10px; color:var(--muted); }
+    .summary strong { color:var(--ink); }
+    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+    table { width:100%; border-collapse:collapse; min-width:980px; }
+    th { position:sticky; top:0; z-index:1; background:#edf3f6; text-align:left; color:#314958; font-size:12px; letter-spacing:.04em; text-transform:uppercase; }
+    th,td { padding:12px 13px; border-bottom:1px solid var(--line); vertical-align:top; }
+    td { max-width:380px; }
+    tr:last-child td { border-bottom:0; }
+    .symbol { color:#11556b; font-size:16px; font-weight:750; white-space:nowrap; }
+    .small { color:var(--muted); font-size:12px; }
+    .mechanism { min-width:250px; }
+    .tag { display:inline-block; padding:2px 8px; border-radius:999px; background:#e7eff2; color:#365464; font-size:12px; font-weight:700; white-space:nowrap; }
+    .tag.review,.tag.not_found { background:#fff0db; color:#805415; }
+    .expand { border:0; padding:4px 8px; background:transparent; color:var(--blue); font-size:18px; }
+    .detail-row td { background:#f8fbfc; }
+    .detail-grid { display:grid; grid-template-columns:repeat(3,minmax(180px,1fr)); gap:12px 24px; }
+    .detail-grid dt { color:var(--muted); font-size:12px; font-weight:700; text-transform:uppercase; }
+    .detail-grid dd { margin:2px 0 0; overflow-wrap:anywhere; }
+    .empty,.loading,.error { padding:32px; text-align:center; color:var(--muted); }
+    .error { color:#8b2929; }
+    footer { max-width:1320px; margin:0 auto; padding:0 24px 26px; color:var(--muted); font-size:12px; }
+    @media (max-width:700px) {
+      header { padding:24px; }
+      main { padding:0 14px; }
+      .detail-grid { grid-template-columns:1fr; }
+      .summary { align-items:flex-start; flex-direction:column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Research catalogue</p>
+    <h1>Cancer Resistance Gene Database</h1>
+    <p>Browse gene identifiers, genomic annotations, cancer associations, and resistance mechanisms from the curated source workbook.</p>
+  </header>
+  <main>
+    <div class="notice"><strong>Snapshot view.</strong> This Vercel site serves a read-only export of the local database. Run the update pipeline and redeploy to publish refreshed annotations.</div>
+    <section class="toolbar" aria-label="Search and filter genes">
+      <div class="search-wrap"><label class="small" for="search">Search genes, IDs, cancers, or mechanisms</label><input id="search" type="search" placeholder="For example: TP53, 7157, platinum, glioblastoma" autocomplete="off"></div>
+      <div class="filter-wrap"><label class="small" for="status">Validation status</label><select id="status"><option value="">All statuses</option><option value="IMPORTED">Imported</option><option value="OK">OK</option><option value="UPDATED">Updated</option><option value="REVIEW">Review</option><option value="NOT_FOUND">Not found</option></select></div>
+      <button id="download" class="secondary" type="button">Download visible rows</button>
+    </section>
+    <div class="summary"><span id="count" aria-live="polite">Loading gene records…</span><span id="updated" class="small"></span></div>
+    <div class="table-wrap">
+      <table aria-label="Cancer resistance genes">
+        <thead><tr><th>Gene</th><th>Identifiers</th><th>Location (GRCh38)</th><th>Cancer / disease</th><th>Resistance mechanism</th><th>Status</th><th><span class="small">Details</span></th></tr></thead>
+        <tbody id="rows"><tr><td colspan="7" class="loading">Loading database snapshot…</td></tr></tbody>
+      </table>
+    </div>
+  </main>
+  <footer>Gene annotation and literature evidence should be checked against their cited primary sources before research or clinical use.</footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>
