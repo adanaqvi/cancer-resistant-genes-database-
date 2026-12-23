@@ -2,7 +2,7 @@ const state = { genes: [], expanded: new Set() };
     const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
     const val = value => value === null || value === undefined || value === "" ? "—" : esc(value);
     const coord = g => g.chromosome && g.genomic_start && g.genomic_end ? `chr${g.chromosome}:${Number(g.genomic_start).toLocaleString()}–${Number(g.genomic_end).toLocaleString()}` : "—";
-    const location = g => `${coord(g)}${g.cytoband ? ` · ${esc(g.cytoband)}` : ""}`;
+    const formatLocation = g => `${coord(g)}${g.cytoband ? ` · ${esc(g.cytoband)}` : ""}`;
     function detail(g) {
       const pairs = [
         ["Full name",g.gene_full_name], ["HGNC ID",g.hgnc_id], ["NCBI Gene ID",g.ncbi_gene_id],
@@ -30,7 +30,7 @@ const state = { genes: [], expanded: new Set() };
         const symbol = g.approved_symbol || g.symbol;
         const ids = [g.hgnc_id ? `HGNC ${g.hgnc_id}` : null,g.ncbi_gene_id ? `NCBI ${g.ncbi_gene_id}` : null].filter(Boolean).join(" · ") || "—";
         const statusClass = String(g.validation_status || "imported").toLowerCase();
-        return `<tr><td><span class="symbol">${esc(symbol)}</span>${g.approved_symbol && g.approved_symbol !== g.symbol ? `<div class="small">input: ${esc(g.symbol)}</div>` : ""}</td><td>${esc(ids)}${g.ensembl_gene_id ? `<div class="small">${esc(g.ensembl_gene_id)}</div>` : ""}</td><td>${location(g)}</td><td>${val(g.cancer_type)}</td><td class="mechanism">${val(g.resistance_mechanism)}</td><td><span class="tag ${esc(statusClass)}">${val(g.validation_status)}</span></td><td><button class="expand" type="button" data-toggle="${id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${esc(symbol)}">${open ? "−" : "+"}</button></td></tr>${open ? `<tr class="detail-row"><td colspan="7">${detail(g)}</td></tr>` : ""}`;
+        return `<tr><td><span class="symbol">${esc(symbol)}</span>${g.approved_symbol && g.approved_symbol !== g.symbol ? `<div class="small">input: ${esc(g.symbol)}</div>` : ""}</td><td>${esc(ids)}${g.ensembl_gene_id ? `<div class="small">${esc(g.ensembl_gene_id)}</div>` : ""}</td><td>${formatLocation(g)}</td><td>${val(g.cancer_type)}</td><td class="mechanism">${val(g.resistance_mechanism)}</td><td><span class="tag ${esc(statusClass)}">${val(g.validation_status)}</span></td><td><button class="expand" type="button" data-toggle="${id}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${esc(symbol)}">${open ? "−" : "+"}</button></td></tr>${open ? `<tr class="detail-row"><td colspan="7">${detail(g)}</td></tr>` : ""}`;
       }).join("");
     }
     function csvCell(value) { return `"${String(value ?? "").replaceAll('"','""')}"`; }
