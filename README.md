@@ -4,7 +4,7 @@ A local SQLite database and read only web catalogue for a curated list of cancer
 
 ## Current site
 
-The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, resistance mechanism notes, and curated evidence; filter by annotation status; sort by source order, symbol, or information completeness; expand gene annotations and source-specific platinum evidence; and download visible rows as CSV. The snapshot currently contains 1,087 unique genes, including 937 records from the platinum-resistance supplement. These counts overlap because 243 supplement genes were already in the original 393-gene workbook.
+The `site/` folder is a static GitHub Pages site. It lets readers search gene symbols, IDs, cancer/disease terms, resistance mechanism notes, and curated evidence; filter by annotation status; sort by source order, symbol, or information completeness; expand gene annotations and source-specific evidence; and download visible rows as CSV. The snapshot contains 1,370 gene identities and 1,526 curated source records across 1,269 genes. These include 937 source-level platinum records from Huang et al. and 589 gene records from GEAR's cancer-drug (ATC L) enrichment sheet. The source sets overlap.
 
 The site is a read only snapshot. It does not write review decisions or query external APIs in a visitor's browser. Refresh the local database, export the static files, and publish a new deployment to update the site.
 
@@ -14,11 +14,13 @@ The site is a read only snapshot. It does not write review decisions or query ex
 |---|---|
 | `gene_database.py` | CLI for workbook import, API annotation refresh, PubMed collection, and exports |
 | `schema.sql` | SQLite schema and indexes |
-| `data/cancer_resistance.sqlite` | Current local database with both the original workbook and source-linked platinum records |
+| `data/cancer_resistance.sqlite` | Current local database with the original workbook and both curated expansion sources |
 | `data/source/cancer_resistance_genes_merged_393.xlsx` | Original 393-gene workbook |
 | `data/source/platinum_resistance_genes_huang_2021.xlsx` | CC BY 4.0 supplementary Table S1 used for the expansion |
+| `data/source/gear_supplementary_table_i_2017.xls` | Original GEAR Supplementary Table I downloaded from PMC |
+| `data/source/gear_supplementary_table_i_2017.xlsx` | Converted workbook used by the GEAR importer |
 | `site/index.html`, `site/app.js` | Static catalogue interface |
-| `site/genes.json`, `site/metadata.json` | Static data snapshot served by the site |
+| `site/genes.json`, `site/gear-enrichment.json`, `site/metadata.json` | Static data snapshot and shared GEAR term metrics served by the site |
 | `reports/` | Generated Excel review exports |
 | `docs/DATA_DICTIONARY.md` | Table and column meanings |
 | `docs/PIPELINE.md` | Collection, validation, provenance, and review methods |
@@ -36,6 +38,8 @@ The site is a read only snapshot. It does not write review decisions or query ex
 HGNC, NCBI Gene, Ensembl, and MyGene provide gene identity/annotation context. They do not establish that a gene causes resistance in a cancer or to a treatment. The workbook's resistance notes are imported as supplied. PubMed results are saved as candidate papers and require human reading and review before evidence is marked included.
 
 The curated platinum-resistance dataset is Huang et al. 2021, [Oncogene](https://doi.org/10.1038/s41388-021-02055-2), Supplementary Table S1. It contributes 937 human gene/protein records with source-specific mechanisms, expression directions, evidence types, notes, scores, and PMIDs. Its claims concern platinum treatment and the cancer/model described by the cited evidence; they do not imply a universal effect for each gene. The supplement is distributed with the article's [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
+
+The second expansion uses Wang et al.'s [GEAR database article](https://doi.org/10.1038/srep44085) and [Supplementary Table I](https://pmc.ncbi.nlm.nih.gov/articles/PMC5353689/bin/srep44085-s1.xls), distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The importer reads worksheet `L`, the ATC category for antineoplastic and immunomodulating agents. It adds 589 gene records for symbols listed in one or more functional-enrichment terms; 283 are new rows after matching the current or approved symbol. The article describes 635 genes associated with cancer drugs overall, while this particular supplement is an aggregate enrichment table. It does not identify the individual drug associated with each gene, so the site shows this category-level scope and does not present it as a drug-specific claim.
 
 ## Start locally
 
@@ -68,6 +72,17 @@ python gene_database.py export-static
 ```
 
 The importer links records to existing genes by NCBI Gene ID first, then by an unambiguous matching symbol; unmatched IDs create new gene rows. It preserves each source record's mechanisms, expression directions, evidence type, score, notes, alternate identifiers, and PMID list. Source claims stay in `curated_gene_records` and do not overwrite the original workbook's cancer or mechanism text. The import can be rerun safely to refresh the same source records.
+
+Import the GEAR cancer-drug enrichment sheet:
+
+```bash
+python gene_database.py import-gear-xlsx \
+  --input data/source/gear_supplementary_table_i_2017.xlsx \
+  --sheet L
+python gene_database.py export-static
+```
+
+GEAR records are deduplicated by gene symbol (including exact approved-symbol matches) and kept separately from gene-level annotations. Each record retains every enrichment term and its reported statistics in `raw_values_json`. A GEAR record means the symbol appears in the aggregate ATC L enrichment table; it does not establish an association with a particular drug.
 
 ## Smoke run and full collection
 
@@ -132,6 +147,7 @@ The `site/` folder can also be deployed as a static Vercel project. Vercel Funct
 
 - The original input workbook is a merged, curated dataset; the pipeline does not independently review those cancer/resistance claims.
 - Huang et al.'s platinum dataset is preserved as source-level records. Its paper describes manual curation of more than 900 genes/proteins and more than 800 publications. PMID links and the article citation remain attached to those records; the importer does not reinterpret or validate the claims.
+- The GEAR enrichment records are an aggregate category-level source. The supplementary sheet contains term-level gene lists but no individual drug-gene mapping; see the source card and stored term metrics before interpreting a gene record.
 - Ensembl coordinates are stored with their assembly name in `annotation_snapshots`; coordinate comparisons are meaningful only when assemblies match.
 - Gene length is `end - start + 1` for the Ensembl gene span and includes introns. It is not transcript or coding sequence length.
 - GC is calculated from the Ensembl gene genomic span and ignores ambiguous bases in the denominator.
@@ -141,7 +157,7 @@ The `site/` folder can also be deployed as a static Vercel project. Vercel Funct
 
 ## Citation and licensing
 
-Huang et al.'s article and supplementary Table S1 are included with attribution under CC BY 4.0. Cite the article as Huang D, Savage SR, Calinawan AP, et al. *A highly annotated database of genes associated with platinum resistance in cancer*. Oncogene. 2021;40:6395–6405. doi: [10.1038/s41388-021-02055-2](https://doi.org/10.1038/s41388-021-02055-2). Other API-derived annotations and the original merged workbook retain their provider/source terms; the project does not assign a blanket license to the combined database. Cite the supporting PMID/DOI when documenting a resistance claim.
+Huang et al.'s article and supplementary Table S1, and Wang et al.'s GEAR article and Supplementary Table I, are included with attribution under CC BY 4.0. Cite the latter as Wang YY, Chen WH, Xiao PP, et al. *GEAR: A database of Genomic Elements Associated with drug Resistance*. Scientific Reports. 2017;7:44085. doi: [10.1038/srep44085](https://doi.org/10.1038/srep44085). Other API-derived annotations and the original merged workbook retain their provider/source terms; the project does not assign a blanket license to the combined database. Cite the supporting PMID/DOI when documenting a resistance claim.
 
 ## More detail
 

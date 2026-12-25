@@ -37,7 +37,7 @@ One row per imported literature dataset. It records a stable source key, dataset
 
 ## `curated_gene_records`
 
-One row per gene record in a curated dataset. Huang et al. Table S1 contributes 937 rows, linked to 937 distinct genes. These rows remain separate from `genes` so source-specific claims do not overwrite other source annotations.
+One row per gene record in a curated dataset. Huang et al. Table S1 contributes 937 rows, and GEAR ATC L enrichment contributes 589 rows. These records remain separate from `genes` so source-specific evidence does not overwrite other source annotations. A gene may have records in both sources.
 
 | Column | Meaning |
 |---|---|
@@ -45,14 +45,12 @@ One row per gene record in a curated dataset. Huang et al. Table S1 contributes 
 | `gene_id` | Related normalized gene identity in `genes` |
 | `source_record_key`, `source_row_number` | Stable source table row key and worksheet row number |
 | `source_gene_symbol`, `ncbi_gene_id`, `uniprot_id`, `uniprot_symbol`, `alternate_ids` | Source-provided gene identifiers |
-| `protein_name`, `function_text` | Source-provided protein name and function |
-| `mechanism_text` | Source-provided putative platinum-resistance mechanism or pathway |
-| `pmids_text`, `notes_text` | Source PMID list and curation notes |
-| `expression_in_resistant` | Reported expression direction in platinum-resistant cells/tissues |
-| `expression_promoting_resistance` | Direction reported to promote platinum resistance |
-| `expression_after_treatment` | Direction after platinum treatment |
-| `druggable`, `supporting_data_source`, `source_score` | Source annotations for druggability, evidence type, and score |
-| `raw_values_json` | Full source row values keyed by supplementary table headers |
+| `protein_name`, `function_text` | Source-provided protein name/function; GEAR uses the function field for a count summary |
+| `mechanism_text` | Source-provided mechanism or pathway when available (Huang Table S1 is platinum-specific) |
+| `pmids_text`, `notes_text` | Source PMID list and source-specific context/curation notes |
+| `expression_in_resistant`, `expression_promoting_resistance`, `expression_after_treatment` | Platinum-related expression directions when supplied by Huang et al.; blank for GEAR |
+| `druggable`, `supporting_data_source`, `source_score` | Source annotations when supplied; blank where a source does not provide them |
+| `raw_values_json` | Full source context. Huang records store the source row; GEAR records store all matching ATC L enrichment terms and their statistics for that gene |
 | `imported_at`, `updated_at` | UTC timestamps |
 
 ## `annotation_snapshots`
@@ -97,4 +95,4 @@ Run history for annotation and PubMed collection: task, start/end time, status, 
 
 ## Static site fields
 
-`site/genes.json` exports gene IDs and annotations plus a `curated_records` array for each gene. Curated record objects include the source citation/license URLs, platinum-specific mechanism, PMIDs, notes, expression directions, evidence type, and score. `site/metadata.json` stores gene and curated record counts, dataset citations and license, generation time, source, and assembly note.
+`site/genes.json` exports gene IDs and annotations plus a `curated_records` array for each gene. GEAR records carry compact worksheet-row references so the gene snapshot stays small. `site/gear-enrichment.json` stores each shared enrichment term once and maps gene IDs to the matching source rows; the GEAR card displays the ATC L category and term-level metrics and states that the sheet does not give individual drug-gene links. `site/metadata.json` stores gene and curated record counts, dataset citations and license, generation time, source, and assembly note.

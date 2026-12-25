@@ -1,9 +1,13 @@
-    const state = { genes: [], expanded: new Set(), sources: [] };
+    const state = { genes: [], expanded: new Set(), sources: [], gear: null };
     const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
     const val = value => value === null || value === undefined || value === "" ? "—" : esc(value);
     const coord = g => g.chromosome && g.genomic_start && g.genomic_end ? `chr${g.chromosome}:${Number(g.genomic_start).toLocaleString()}–${Number(g.genomic_end).toLocaleString()}` : "—";
     const formatLocation = g => `${coord(g)}${g.cytoband ? ` · ${esc(g.cytoband)}` : ""}`;
     const sourceRecords = g => Array.isArray(g.curated_records) ? g.curated_records : [];
+    function gearTermsFor(g) {
+      const rows = state.gear?.gene_term_rows?.[String(g.gene_id)] || [];
+      return rows.map(row => state.gear.terms_by_row?.[row]).filter(Boolean);
+    }
     function mechanismText(g) {
       const values = [g.resistance_mechanism, ...sourceRecords(g).map(record => record.mechanism_text)]
         .map(value => String(value || "").trim()).filter(Boolean);
@@ -13,7 +17,8 @@
       return sourceRecords(g).flatMap(record => [record.source_id,...state.sources.map(source => source.title),record.source_gene_symbol,record.alternate_ids,
         record.protein_name,record.function_text,record.mechanism_text,record.pmids_text,record.notes_text,
         record.expression_in_resistant,record.expression_promoting_resistance,record.expression_after_treatment,
-        record.druggable,record.supporting_data_source]).join(" ");
+        record.druggable,record.supporting_data_source,record.raw_values_json,
+        ...gearTermsFor(g).flatMap(term => [term.term,term.term_category])]).join(" ");
     }
     function hasInformation(value) {
       return value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim() !== "—";
@@ -49,6 +54,24 @@
       const ids = String(text || "").match(/\b\d{5,9}\b/g) || [];
       return ids.length ? [...new Set(ids)].map(id => `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(id)}/" target="_blank" rel="noopener">PMID ${esc(id)}</a>`).join(" · ") : val(text);
     }
+    function sourceCard(record, geneId) {
+      const source = state.sources.find(item => item.source_id === record.source_id) || {};
+      const links = `<p class="source-links"><a href="${esc(source.article_url)}" target="_blank" rel="noopener">Article</a>${source.supplementary_url ? `<a href="${esc(source.supplementary_url)}" target="_blank" rel="noopener">Supplementary table</a>` : ""}<a href="${esc(source.license_url)}" target="_blank" rel="noopener">${esc(source.license || "Source license")}</a></p>`;
+      if (record.source_id === "gear-2017-cancer-atc-l-enrichment") {
+        let raw = {};
+        try { raw = JSON.parse(record.raw_values_json || "{}"); } catch { raw = {}; }
+        const terms = gearTermsFor({gene_id:geneId});
+        const termRows = terms.map(term => {
+          const metrics = [];
+          if (term.p_value !== null && term.p_value !== undefined) metrics.push(`p=${Number(term.p_value).toExponential(2)}`);
+          if (term.fdr !== null && term.fdr !== undefined) metrics.push(`FDR=${Number(term.fdr).toExponential(2)}`);
+          if (term.fold_enrichment !== null && term.fold_enrichment !== undefined) metrics.push(`fold enrichment ${Number(term.fold_enrichment).toFixed(2)}`);
+          return `<li><strong>${esc(term.term || "Unlabelled term")}</strong>${term.term_category ? ` <span class="small">(${esc(term.term_category)})</span>` : ""}${metrics.length ? `<div class="small">${esc(metrics.join(" · "))}</div>` : ""}</li>`;
+        }).join("");
+        return `<article class="source-card"><h4>${esc(source.title || "Curated source")}</h4><p class="small">${esc(source.citation || "")}</p><div class="detail-grid"><div><dt>Dataset scope</dt><dd>ATC L · antineoplastic and immunomodulating agents</dd></div><div><dt>Source data</dt><dd>Aggregate functional enrichment gene set</dd></div><div><dt>Enrichment terms</dt><dd>${val(record.function_text)}${terms.length ? `<details class="term-list"><summary>View all ${terms.length} terms</summary><ul>${termRows}</ul></details>` : ""}</dd></div><div><dt>Interpretation</dt><dd>Category-level evidence; this table does not identify the individual drug for each gene.</dd></div></div><p><strong>Source notes:</strong> ${val(record.notes_text)}</p>${links}</article>`;
+      }
+      return `<article class="source-card"><h4>${esc(source.title || "Curated source")}</h4><p class="small">${esc(source.citation || "")}</p><div class="detail-grid"><div><dt>Platinum-resistance mechanism</dt><dd>${val(record.mechanism_text)}</dd></div><div><dt>Evidence PMIDs</dt><dd>${pmidLinks(record.pmids_text)}</dd></div><div><dt>Supporting data</dt><dd>${val(record.supporting_data_source)}${record.source_score !== null && record.source_score !== undefined ? ` · score ${esc(record.source_score)}` : ""}</dd></div><div><dt>Expression in resistant samples</dt><dd>${val(record.expression_in_resistant)}</dd></div><div><dt>Expression that promotes resistance</dt><dd>${val(record.expression_promoting_resistance)}</dd></div><div><dt>Expression after platinum treatment</dt><dd>${val(record.expression_after_treatment)}</dd></div><div><dt>Function</dt><dd>${val(record.function_text)}</dd></div><div><dt>Protein</dt><dd>${val(record.protein_name)}</dd></div><div><dt>Alternate IDs</dt><dd>${val(record.alternate_ids)}</dd></div></div><p><strong>Source notes:</strong> ${val(record.notes_text)}</p>${links}</article>`;
+    }
     function detail(g) {
       const pairs = [
         ["Full name",g.gene_full_name], ["HGNC ID",g.hgnc_id], ["NCBI Gene ID",g.ncbi_gene_id],
@@ -57,7 +80,7 @@
         ["Approved symbol",g.approved_symbol], ["Validation notes",g.validation_notes]
       ];
       const records = sourceRecords(g);
-      const curated = records.length ? `<section class="source-records"><h3>Curated source evidence (${records.length})</h3>${records.map(record => { const source = state.sources.find(item => item.source_id === record.source_id) || {}; return `<article class="source-card"><h4>${esc(source.title || "Curated source")}</h4><p class="small">${esc(source.citation || "")}</p><div class="detail-grid"><div><dt>Platinum-resistance mechanism</dt><dd>${val(record.mechanism_text)}</dd></div><div><dt>Evidence PMIDs</dt><dd>${pmidLinks(record.pmids_text)}</dd></div><div><dt>Supporting data</dt><dd>${val(record.supporting_data_source)}${record.source_score !== null && record.source_score !== undefined ? ` · score ${esc(record.source_score)}` : ""}</dd></div><div><dt>Expression in resistant samples</dt><dd>${val(record.expression_in_resistant)}</dd></div><div><dt>Expression that promotes resistance</dt><dd>${val(record.expression_promoting_resistance)}</dd></div><div><dt>Expression after platinum treatment</dt><dd>${val(record.expression_after_treatment)}</dd></div><div><dt>Function</dt><dd>${val(record.function_text)}</dd></div><div><dt>Protein</dt><dd>${val(record.protein_name)}</dd></div><div><dt>Alternate IDs</dt><dd>${val(record.alternate_ids)}</dd></div></div><p><strong>Source notes:</strong> ${val(record.notes_text)}</p><p class="source-links"><a href="${esc(source.article_url)}" target="_blank" rel="noopener">Article</a>${source.supplementary_url ? `<a href="${esc(source.supplementary_url)}" target="_blank" rel="noopener">Supplementary table</a>` : ""}<a href="${esc(source.license_url)}" target="_blank" rel="noopener">${esc(source.license || "Source license")}</a></p></article>`; }).join("")}</section>` : "";
+      const curated = records.length ? `<section class="source-records"><h3>Curated source evidence (${records.length})</h3>${records.map(record => sourceCard(record,g.gene_id)).join("")}</section>` : "";
       return `<dl class="detail-grid">${pairs.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${val(v)}</dd></div>`).join("")}</dl>${curated}`;
     }
     function render() {
@@ -104,16 +127,23 @@
         base.push(records.map(r => r.mechanism_text).filter(Boolean).join(" | "));
         base.push(records.map(r => r.pmids_text).filter(Boolean).join(" | "));
         base.push(records.map(r => r.notes_text).filter(Boolean).join(" | "));
+        base.push(records.map(r => {
+          let raw = {};
+          try { raw = JSON.parse(r.raw_values_json || "{}"); } catch { raw = {}; }
+          if (r.source_id === "gear-2017-cancer-atc-l-enrichment") raw.enrichment_terms = gearTermsFor(g);
+          return JSON.stringify(raw);
+        }).filter(Boolean).join(" | "));
         return base.map(csvCell).join(",");
       });
-      const csv = [[...keys,"curated_sources","curated_mechanisms","curated_pmids","curated_notes"].join(","),...rows].join("\r\n");
+      const csv = [[...keys,"curated_sources","curated_mechanisms","curated_pmids","curated_notes","curated_source_details_json"].join(","),...rows].join("\r\n");
       const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})); link.download = "cancer-resistance-genes.csv"; link.click(); URL.revokeObjectURL(link.href);
     });
-    Promise.all([fetch("./genes.json"),fetch("./metadata.json")]).then(async responses => {
+    Promise.all([fetch("./genes.json"),fetch("./metadata.json"),fetch("./gear-enrichment.json")]).then(async responses => {
       for (const response of responses) if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return Promise.all(responses.map(response => response.json()));
-    }).then(([genes,metadata]) => {
+    }).then(([genes,metadata,gear]) => {
       state.genes = genes;
+      state.gear = gear;
       state.sources = Array.isArray(metadata.curated_sources) ? metadata.curated_sources : [];
       const stamp = metadata.generated_at_utc ? new Date(metadata.generated_at_utc).toLocaleString() : "date unavailable";
       const curated = Number(metadata.curated_record_count || 0);

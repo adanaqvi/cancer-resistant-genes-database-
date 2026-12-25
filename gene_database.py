@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "data" / "cancer_resistance.sqlite"
 DEFAULT_INPUT = ROOT / "data" / "source" / "cancer_resistance_genes_merged_393.xlsx"
 DEFAULT_CURATED_INPUT = ROOT / "data" / "source" / "platinum_resistance_genes_huang_2021.xlsx"
+DEFAULT_GEAR_INPUT = ROOT / "data" / "source" / "gear_supplementary_table_i_2017.xlsx"
 DEFAULT_EXPORT = ROOT / "reports" / "cancer_resistance_database.xlsx"
 HGNC_URL = "https://rest.genenames.org"
 ENSEMBL_URL = "https://rest.ensembl.org"
@@ -384,6 +385,158 @@ def import_curated_xlsx(args):
     conn.close()
     print("Imported %d curated records (%d new genes, %d linked to existing genes) from %s" %
           (refreshed_records, inserted_genes, linked_genes, args.input))
+
+
+def gear_enrichment_rows(path: Path, sheet_name: str):
+    """Collect gene names and their ATC L functional-enrichment rows from GEAR Table I."""
+    if not path.exists():
+        raise FileNotFoundError("Workbook not found: %s" % path)
+    book = load_workbook(path, read_only=True, data_only=True)
+    if sheet_name not in book.sheetnames:
+        raise ValueError("Sheet %r not found; available sheets: %s" % (sheet_name, book.sheetnames))
+    sheet = book[sheet_name]
+    iterator = sheet.iter_rows(values_only=True)
+    header = [clean_text(value) for value in next(iterator, ())]
+    required = {"Category", "Term", "Genes"}
+    missing = required.difference(value for value in header if value)
+    if missing:
+        book.close()
+        raise ValueError("GEAR sheet is missing required columns: %s" % ", ".join(sorted(missing)))
+    indices = {name: header.index(name) for name in header if name}
+    records = {}
+    for row_number, row in enumerate(iterator, start=2):
+        get = lambda name: row[indices[name]] if name in indices and indices[name] < len(row) else None
+        symbols = [item.strip() for item in (clean_text(get("Genes")) or "").split(",") if item.strip()]
+        if not symbols:
+            continue
+        term = {
+            "source_row_number": row_number,
+            "term_category": clean_text(get("Category")),
+            "term": clean_text(get("Term")),
+            "gene_count": numeric(get("Count"), int),
+            "percent": numeric(get("%")),
+            "p_value": numeric(get("PValue")),
+            "fold_enrichment": numeric(get("Fold Enrichment")),
+            "bonferroni": numeric(get("Bonferroni")),
+            "benjamini": numeric(get("Benjamini")),
+            "fdr": numeric(get("FDR")),
+            "list_total": numeric(get("List Total"), int),
+            "population_hits": numeric(get("Pop Hits"), int),
+            "population_total": numeric(get("Pop Total"), int),
+        }
+        for symbol in symbols:
+            key = symbol.upper()
+            record = records.setdefault(key, {
+                "source_gene_symbol": symbol,
+                "source_record_key": "GENE:" + key,
+                "source_row_number": row_number,
+                "terms": [],
+            })
+            record["terms"].append(term)
+    book.close()
+    return list(records.values())
+
+
+def import_gear_xlsx(args):
+    """Import GEAR's aggregate cancer-drug enrichment list as source-linked context."""
+    source_id = "gear-2017-cancer-atc-l-enrichment"
+    source_title = "GEAR: cancer-drug (ATC L) resistance gene enrichment"
+    source_citation = (
+        "Wang YY, Chen WH, Xiao PP, et al. GEAR: A database of Genomic Elements Associated with drug Resistance. "
+        "Scientific Reports. 2017;7:44085. doi:10.1038/srep44085."
+    )
+    source_url = "https://doi.org/10.1038/srep44085"
+    supplementary_url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5353689/bin/srep44085-s1.xls"
+    source_file = args.input.name
+    records = gear_enrichment_rows(args.input, args.sheet)
+    conn = database(args.db)
+    stamp = now_utc()
+    conn.execute(
+        """INSERT INTO curated_sources (source_id,title,citation,doi,article_url,supplementary_url,
+           license,license_url,source_file,imported_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(source_id) DO UPDATE SET title=excluded.title,citation=excluded.citation,
+           doi=excluded.doi,article_url=excluded.article_url,supplementary_url=excluded.supplementary_url,
+           license=excluded.license,license_url=excluded.license_url,source_file=excluded.source_file,
+           updated_at=excluded.updated_at""",
+        (source_id, source_title, source_citation, "10.1038/srep44085", source_url,
+         supplementary_url, "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/",
+         source_file, stamp, stamp),
+    )
+    inserted_genes = linked_genes = 0
+    for record in records:
+        symbol = record["source_gene_symbol"]
+        gene_matches = conn.execute(
+            """SELECT gene_id,ncbi_gene_id FROM genes
+               WHERE upper(trim(symbol))=upper(trim(?))
+                  OR upper(trim(coalesce(approved_symbol,'')))=upper(trim(?))""",
+            (symbol, symbol),
+        ).fetchall()
+        if len(gene_matches) > 1:
+            raise ValueError("Ambiguous gene symbol %r matches multiple database genes" % symbol)
+        if gene_matches:
+            gene_id = gene_matches[0]["gene_id"]
+            linked_genes += 1
+        else:
+            source_key = "GEAR:SYMBOL:" + symbol.upper()
+            values = {
+                "source_id": source_id,
+                "source_gene_symbol": symbol,
+                "supporting_data_source": "GEAR Supplementary Table I, worksheet L (ATC category)",
+            }
+            cur = conn.execute(
+                """INSERT INTO genes (source_key,symbol,source_file,original_serial_no,source_values_json,
+                   validation_status,validation_notes,imported_at,updated_at)
+                   VALUES (?,?,?,?,?,'IMPORTED','',?,?)""",
+                (source_key, symbol, source_file, symbol,
+                 json.dumps(values, ensure_ascii=False, sort_keys=True), stamp, stamp),
+            )
+            gene_id = cur.lastrowid
+            inserted_genes += 1
+
+        raw_values = {
+            "source_category_code": "L",
+            "source_category": "Antineoplastic and immunomodulating agents",
+            "gene_symbol": symbol,
+            "interpretation_note": (
+                "This is an aggregate ATC L gene-set enrichment table. It does not identify an individual "
+                "drug-gene association or establish a universal resistance effect."
+            ),
+            "enrichment_terms": record["terms"],
+        }
+        raw_json = json.dumps(raw_values, ensure_ascii=False, separators=(",", ":"))
+        function_text = "Appears in %d enriched term(s) for GEAR's ATC L cancer-drug gene set." % len(record["terms"])
+        notes = (
+            "Listed in GEAR's functional enrichment results for the aggregate ATC L gene set "
+            "(antineoplastic and immunomodulating agents). This source table does not specify which "
+            "individual drug a gene is associated with."
+        )
+        conn.execute(
+            """INSERT INTO curated_gene_records (source_id,gene_id,source_record_key,source_row_number,
+               source_gene_symbol,function_text,notes_text,supporting_data_source,raw_values_json,
+               imported_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(source_id,source_record_key) DO UPDATE SET gene_id=excluded.gene_id,
+               source_row_number=excluded.source_row_number,source_gene_symbol=excluded.source_gene_symbol,
+               function_text=excluded.function_text,notes_text=excluded.notes_text,
+               supporting_data_source=excluded.supporting_data_source,raw_values_json=excluded.raw_values_json,
+               updated_at=excluded.updated_at""",
+            (source_id, gene_id, record["source_record_key"], record["source_row_number"],
+             symbol, function_text, notes, "GEAR Supplementary Table I, worksheet L (ATC category)",
+             raw_json, stamp, stamp),
+        )
+    source_keys = [record["source_record_key"] for record in records]
+    if source_keys:
+        placeholders = ",".join("?" for _ in source_keys)
+        conn.execute(
+            "DELETE FROM curated_gene_records WHERE source_id=? AND source_record_key NOT IN (%s)" % placeholders,
+            [source_id, *source_keys],
+        )
+    else:
+        conn.execute("DELETE FROM curated_gene_records WHERE source_id=?", (source_id,))
+    conn.commit()
+    conn.close()
+    total_terms = sum(len(record["terms"]) for record in records)
+    print("Imported %d GEAR gene records across %d enrichment term occurrences (%d new genes, %d linked) from %s" %
+          (len(records), total_terms, inserted_genes, linked_genes, args.input))
 
 
 class ApiClient:
@@ -835,7 +988,7 @@ def export_xlsx(args):
         "Papers": "SELECT pmid,title,doi,journal,publication_year,publication_date,pubmed_url,abstract FROM papers ORDER BY publication_year DESC, pmid",
         "Evidence": "SELECT e.evidence_id,g.symbol,p.pmid,p.title,e.search_query,e.evidence_status,e.reviewer_notes,e.first_seen_at,e.last_seen_at FROM evidence e JOIN genes g USING(gene_id) JOIN papers p USING(pmid) ORDER BY g.serial_no,p.publication_year DESC",
         "Curated Sources": "SELECT source_id,title,citation,doi,article_url,supplementary_url,license,license_url,source_file,imported_at,updated_at FROM curated_sources ORDER BY title",
-        "Curated Records": "SELECT r.record_id,g.symbol,r.source_gene_symbol,r.ncbi_gene_id,r.uniprot_id,r.alternate_ids,r.protein_name,r.function_text,r.mechanism_text,r.pmids_text,r.notes_text,r.expression_in_resistant,r.expression_promoting_resistance,r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,s.citation,s.article_url FROM curated_gene_records r JOIN genes g USING(gene_id) JOIN curated_sources s USING(source_id) ORDER BY g.symbol COLLATE NOCASE",
+        "Curated Records": "SELECT r.record_id,s.source_id,g.symbol,r.source_gene_symbol,r.ncbi_gene_id,r.uniprot_id,r.alternate_ids,r.protein_name,r.function_text,r.mechanism_text,r.pmids_text,r.notes_text,r.expression_in_resistant,r.expression_promoting_resistance,r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,r.raw_values_json,s.citation,s.article_url FROM curated_gene_records r JOIN genes g USING(gene_id) JOIN curated_sources s USING(source_id) ORDER BY g.symbol COLLATE NOCASE",
         "Update Runs": "SELECT run_id,task,started_at,finished_at,status,attempted,updated,errors,details FROM update_runs ORDER BY run_id DESC",
     }
     header_fill = PatternFill("solid", fgColor="1F3864")
@@ -880,15 +1033,41 @@ def export_static(args):
         """SELECT r.gene_id,r.source_record_key,r.source_row_number,r.source_gene_symbol,r.ncbi_gene_id,
            r.uniprot_id,r.uniprot_symbol,r.alternate_ids,r.protein_name,r.function_text,r.mechanism_text,
            r.pmids_text,r.notes_text,r.expression_in_resistant,r.expression_promoting_resistance,
-           r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,s.source_id
+           r.expression_after_treatment,r.druggable,r.supporting_data_source,r.source_score,
+           r.raw_values_json,s.source_id
            FROM curated_gene_records r JOIN curated_sources s USING(source_id)
            ORDER BY r.gene_id,s.title,r.source_record_key"""
     ).fetchall()
     by_gene_id = {gene["gene_id"]: gene for gene in payload}
+    gear_terms_by_row = {}
+    gear_term_rows_by_gene = {}
     for row in source_rows:
-        by_gene_id[row["gene_id"]]["curated_records"].append({key: row[key] for key in row.keys() if key != "gene_id"})
+        record = {key: row[key] for key in row.keys() if key != "gene_id"}
+        if row["source_id"] == "gear-2017-cancer-atc-l-enrichment":
+            raw = json.loads(record.get("raw_values_json") or "{}")
+            term_rows = []
+            for term in raw.get("enrichment_terms", []):
+                term_row = str(term.get("source_row_number"))
+                gear_terms_by_row.setdefault(term_row, term)
+                term_rows.append(term_row)
+            gear_term_rows_by_gene[str(row["gene_id"])] = term_rows
+            record["raw_values_json"] = json.dumps({
+                "source_category_code": raw.get("source_category_code"),
+                "source_category": raw.get("source_category"),
+                "interpretation_note": raw.get("interpretation_note"),
+                "enrichment_term_rows": term_rows,
+            }, ensure_ascii=False, separators=(",", ":"))
+        by_gene_id[row["gene_id"]]["curated_records"].append(record)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    gear_output = args.output.with_name("gear-enrichment.json")
+    gear_output.write_text(
+        json.dumps({"source_id": "gear-2017-cancer-atc-l-enrichment",
+                    "terms_by_row": gear_terms_by_row,
+                    "gene_term_rows": gear_term_rows_by_gene},
+                   ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
     metadata_path = args.output.with_name("metadata.json")
     source_metadata = conn.execute(
         "SELECT source_id,title,citation,doi,article_url,supplementary_url,license,license_url FROM curated_sources ORDER BY title"
@@ -904,7 +1083,7 @@ def export_static(args):
         encoding="utf-8",
     )
     conn.close()
-    print("Exported %d genes to %s and %s" % (len(payload), args.output, metadata_path))
+    print("Exported %d genes to %s, %s, and %s" % (len(payload), args.output, gear_output, metadata_path))
 
 
 def add_db_argument(parser):
@@ -931,6 +1110,14 @@ def main():
     curated_parser.add_argument("--input", type=Path, default=DEFAULT_CURATED_INPUT)
     curated_parser.add_argument("--sheet", default="Supplemental Table S1")
     curated_parser.set_defaults(func=import_curated_xlsx)
+
+    gear_parser = commands.add_parser(
+        "import-gear-xlsx", help="import GEAR aggregate cancer-drug (ATC L) gene enrichment context"
+    )
+    add_db_argument(gear_parser)
+    gear_parser.add_argument("--input", type=Path, default=DEFAULT_GEAR_INPUT)
+    gear_parser.add_argument("--sheet", default="L")
+    gear_parser.set_defaults(func=import_gear_xlsx)
 
     for name, function, help_text in (
         ("sync-annotations", sync_annotations, "refresh HGNC, NCBI, Ensembl, and MyGene annotations"),

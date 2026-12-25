@@ -8,6 +8,8 @@ flowchart LR
   I --> DB[(SQLite)]
   C[Huang et al. Table S1] --> CI[Import source-linked platinum records]
   CI --> DB
+  Q[GEAR Table I, worksheet L] --> GI[Import category-level enrichment records]
+  GI --> DB
   DB --> H[HGNC symbol resolution]
   H --> N[NCBI Gene cross-check]
   H --> M[MyGene cross-check]
@@ -29,6 +31,12 @@ The importer locates the row headed `Gene Symbol`, then maps columns by their la
 Run `python gene_database.py import-curated-xlsx` with the official Huang et al. 2021 Supplementary Table S1 workbook. The importer locates the header row by `HUGO Gene symbol`, preserves all source columns in `raw_values_json`, and attaches each row to a gene by exact NCBI Gene ID first, then by one unambiguous symbol match. Unmatched genes are inserted as imported identities using the source NCBI ID where available. Existing gene-level workbook fields are not overwritten. Reimporting upserts on the dataset and source row key.
 
 The source record retains the mechanism/pathway, PMID list, source notes, expression directions, evidence type, druggability flag, and score. Static export places these records under each gene in `site/genes.json`; the page searches and displays them and includes them in CSV downloads. A source association denotes inclusion in the authors' curated platinum-resistance dataset, not a universal or independently verified resistance effect.
+
+## GEAR cancer-drug enrichment import
+
+Run `python gene_database.py import-gear-xlsx --input data/source/gear_supplementary_table_i_2017.xlsx --sheet L` with the converted copy of Wang et al.'s Supplementary Table I. Worksheet `L` is the ATC category for antineoplastic and immunomodulating agents. The importer splits the `Genes` field and creates one source record per distinct symbol, with all corresponding enrichment terms and statistics retained in `raw_values_json`.
+
+The current import contains 589 distinct gene records and adds 283 gene identities after exact or approved-symbol matching. The source article reports 635 genes associated with cancer drugs overall, but the imported supplement is a category-level functional-enrichment table. Its rows do not identify the individual drug associated with a gene. The site marks that scope, and the source does not overwrite gene-level cancer or mechanism fields. The article and supplement are CC BY 4.0; the source card links to the article, original file, and license.
 
 ## Annotation refresh
 
@@ -62,10 +70,10 @@ Automated search can miss papers, retrieve false positives, and fail to disambig
 ## Updating the website
 
 1. Run `sync-annotations` and `collect-pubmed` on a machine with Python, dependencies, and network access.
-2. Import or refresh curated platinum records with `python gene_database.py import-curated-xlsx`.
+2. Import or refresh curated records with `python gene_database.py import-curated-xlsx` and `python gene_database.py import-gear-xlsx`.
 3. Review new evidence candidates in Excel and import review decisions.
 4. Run `python gene_database.py export-static`.
-5. Commit the source workbook and updated `data/cancer_resistance.sqlite`, `site/genes.json`, and `site/metadata.json` to the GitHub repository.
+5. Commit the source workbooks and updated `data/cancer_resistance.sqlite`, `site/genes.json`, `site/gear-enrichment.json`, and `site/metadata.json` to the GitHub repository.
 6. GitHub Actions publishes the `site/` directory when the configured source branch is updated.
 
 The database file remains a local source of truth unless a managed database service is added. The GitHub Pages site does not expose API keys and is read only.
